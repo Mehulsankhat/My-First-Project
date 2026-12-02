@@ -1,0 +1,10 @@
+begin;
+create table if not exists public.school_holidays(id uuid primary key default gen_random_uuid(),title text not null check(length(trim(title)) between 1 and 150),kind text not null check(kind in ('Festival','Vacation','Other')),from_date date not null,to_date date not null,check(to_date>=from_date));
+alter table public.school_holidays enable row level security;
+revoke all on public.school_holidays from anon,authenticated;
+grant select,insert,update,delete on public.school_holidays to authenticated;
+drop policy if exists holiday_read on public.school_holidays;
+create policy holiday_read on public.school_holidays for select to authenticated using(public.current_school_role() in ('admin','principal','teacher'));
+drop policy if exists holiday_manage on public.school_holidays;
+create policy holiday_manage on public.school_holidays for all to authenticated using(public.current_school_role() in ('admin','principal')) with check(public.current_school_role() in ('admin','principal'));
+commit;

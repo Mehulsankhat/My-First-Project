@@ -1,0 +1,68 @@
+begin;
+-- One-time starter list; preserve existing holidays and later edits/deletions.
+create table if not exists public.school_holiday_seed_versions(version text primary key);
+alter table public.school_holiday_seed_versions enable row level security;
+revoke all on public.school_holiday_seed_versions from anon, authenticated;
+with first_run as (insert into public.school_holiday_seed_versions values ('2026-2027-v1') on conflict do nothing returning version), defaults(id,title,kind,from_date,to_date) as (values
+('6f73ffc2-c27c-5bd2-b02b-f0e8fc6be0a9','New Year','Festival',date '2026-01-01',date '2026-01-01'),
+('98a3a689-0829-51b6-bb92-9a292ee0cbbd','Uttarayan','Festival',date '2026-01-14',date '2026-01-14'),
+('dfd882ff-4dd5-5a2d-a3cc-99de6ed01995','Republic Day','Festival',date '2026-01-26',date '2026-01-26'),
+('c9fcd394-596b-5bec-b7ec-3d362adf32e3','Maha Shivratri','Festival',date '2026-02-15',date '2026-02-15'),
+('7e95bce4-ad0c-5833-a2b5-b71b4b24ab52','Holi','Festival',date '2026-03-03',date '2026-03-03'),
+('11d277f9-e939-5d7f-8617-d5f29904769a','Dhuleti','Festival',date '2026-03-04',date '2026-03-04'),
+('72fd63d9-c78d-574e-bbc7-ebda7d59c0e6','Chetichand','Festival',date '2026-03-19',date '2026-03-19'),
+('d841a04d-f69c-515a-aecb-0a3dd732f9bb','Eid-ul-Fitr','Festival',date '2026-03-21',date '2026-03-21'),
+('8e151358-3edd-556b-9a15-c488bee3c7d8','Ram Navami','Festival',date '2026-03-26',date '2026-03-26'),
+('5c2b55e4-71d0-5e10-842d-429579dad6ce','Mahavir Jayanti','Festival',date '2026-03-31',date '2026-03-31'),
+('4935eb24-5186-5fd3-8af2-72f0634dc0f9','Good Friday','Festival',date '2026-04-03',date '2026-04-03'),
+('7e4d8a00-80f7-58a9-9a2f-58b692b7c36e','Ambedkar Jayanti','Festival',date '2026-04-14',date '2026-04-14'),
+('54421a27-f362-5627-b1c2-b4de040debce','Parshuram Jayanti','Festival',date '2026-04-19',date '2026-04-19'),
+('76a38731-fc1c-5a31-ad48-ba46ca56779c','Gujarat Foundation Day','Festival',date '2026-05-01',date '2026-05-01'),
+('8e295780-bb5a-5a00-935d-444cf70d7757','Eid-ul-Adha','Festival',date '2026-05-27',date '2026-05-27'),
+('4f6d1657-2ad5-5ac7-8733-32abf9109f7e','Muharram','Festival',date '2026-06-26',date '2026-06-26'),
+('c9a4166a-89dc-511c-81d0-c8ac0d09e1d4','Independence Day / Parsi New Year','Festival',date '2026-08-15',date '2026-08-15'),
+('485270d4-af73-519a-80ec-210ace01ec1b','Eid-e-Milad','Festival',date '2026-08-26',date '2026-08-26'),
+('a374909d-e449-59f7-adef-53bc7c2ba939','Raksha Bandhan','Festival',date '2026-08-28',date '2026-08-28'),
+('06e5d2d3-298e-5cfe-bddd-f045f215264d','Janmashtami','Festival',date '2026-09-04',date '2026-09-04'),
+('1c0cd2d8-8c6f-5c28-bd61-c147a0e28771','Ganesh Chaturthi','Festival',date '2026-09-14',date '2026-09-14'),
+('e78edf03-57c3-5158-af78-69312d5b3685','Samvatsari','Festival',date '2026-09-15',date '2026-09-15'),
+('9cae4525-5595-512a-970b-6b608624500b','Gandhi Jayanti','Festival',date '2026-10-02',date '2026-10-02'),
+('37342944-8276-537e-8d9f-7eeb671b1b88','Dussehra','Festival',date '2026-10-20',date '2026-10-20'),
+('2ca9db9e-90ab-5d4d-ac27-38a9c35bf763','Sardar Patel Jayanti','Festival',date '2026-10-31',date '2026-10-31'),
+('ca35727e-398d-5f4d-9fbb-2101803ce535','Diwali','Festival',date '2026-11-08',date '2026-11-08'),
+('7d7149b3-50ae-5ec6-90e4-c5d4a8c9ad29','Gujarati New Year','Festival',date '2026-11-10',date '2026-11-10'),
+('58845f93-0e08-570b-b287-ec2f2eb89b49','Bhai Bij','Festival',date '2026-11-11',date '2026-11-11'),
+('ebb36bd0-ee83-54be-9ffa-1ca4d2b96279','Guru Nanak Jayanti','Festival',date '2026-11-24',date '2026-11-24'),
+('cedfb2bc-7541-57a6-a980-ec204912c88c','Christmas','Festival',date '2026-12-25',date '2026-12-25'),
+('c2c3c62f-e48f-5a94-9cb5-7384fc8b6445','New Year','Festival',date '2027-01-01',date '2027-01-01'),
+('fffee05b-2f36-5461-bf90-e3c8926a011e','Uttarayan','Festival',date '2027-01-14',date '2027-01-14'),
+('1482323d-376e-5240-9915-042efed86e06','Republic Day','Festival',date '2027-01-26',date '2027-01-26'),
+('05eb74d0-cc84-51bf-8018-fbf5093c5c2a','Maha Shivratri','Festival',date '2027-03-06',date '2027-03-06'),
+('7ae686df-7da1-5759-96d0-62c754280411','Eid-ul-Fitr','Festival',date '2027-03-10',date '2027-03-10'),
+('7ec521e7-6a65-569f-bd19-1c15ca0b7f5d','Holi','Festival',date '2027-03-22',date '2027-03-22'),
+('332c6c2e-c864-5893-a05e-7a1be733e59a','Dhuleti','Festival',date '2027-03-23',date '2027-03-23'),
+('95410bd9-73e1-561f-82f7-773408925274','Good Friday','Festival',date '2027-03-26',date '2027-03-26'),
+('35f57dda-7084-5693-a12b-1b7aa5eeb61e','Chetichand','Festival',date '2027-04-07',date '2027-04-07'),
+('88737b16-f102-5ed1-9bbb-a621bcb77fe8','Ambedkar Jayanti','Festival',date '2027-04-14',date '2027-04-14'),
+('fda41edf-677b-5ec6-b2d6-1c2859624707','Ram Navami','Festival',date '2027-04-15',date '2027-04-15'),
+('ec821752-5df0-57ff-9d98-887fff9fde92','Mahavir Jayanti','Festival',date '2027-04-19',date '2027-04-19'),
+('de02626c-46cd-599c-9819-12ef5d8bd468','Gujarat Foundation Day','Festival',date '2027-05-01',date '2027-05-01'),
+('c99d6aea-d0b4-5160-aebe-a2cc4461bb61','Parshuram Jayanti','Festival',date '2027-05-08',date '2027-05-08'),
+('a1e7d09f-23ea-51e6-a115-c625fd401823','Eid-ul-Adha','Festival',date '2027-05-17',date '2027-05-17'),
+('34455e6f-3ed2-5635-8951-3523e0f953f5','Muharram','Festival',date '2027-06-16',date '2027-06-16'),
+('508f1a4f-6480-5c8b-8338-66a17a2cc0fa','Independence Day / Parsi New Year / Eid-e-Milad','Festival',date '2027-08-15',date '2027-08-15'),
+('af8b92d2-2842-5c68-979c-e7d66be98267','Raksha Bandhan','Festival',date '2027-08-17',date '2027-08-17'),
+('2d2643d9-950f-5509-b5f7-28a9a05310f4','Janmashtami','Festival',date '2027-08-25',date '2027-08-25'),
+('8e95c0e8-53d2-552f-b7c7-59ea7af4cc26','Samvatsari / Ganesh Chaturthi','Festival',date '2027-09-04',date '2027-09-04'),
+('61fc491e-2487-5b98-93a2-0d930bdf5a0b','Gandhi Jayanti','Festival',date '2027-10-02',date '2027-10-02'),
+('ae022be6-4cce-59d4-ba58-c156f76e0bd2','Dussehra','Festival',date '2027-10-09',date '2027-10-09'),
+('30e2dc59-38bf-5ec0-86dc-8f882bf18a1f','Diwali','Festival',date '2027-10-29',date '2027-10-29'),
+('dc88019e-8753-594c-ba03-49a28ae9cfc2','Gujarati New Year','Festival',date '2027-10-30',date '2027-10-30'),
+('45a2e5c2-9e84-5250-83a9-f86ff1938517','Bhai Bij / Sardar Patel Jayanti','Festival',date '2027-10-31',date '2027-10-31'),
+('ad21a4a1-1e9d-5c6b-8a31-131ab06cb79b','Guru Nanak Jayanti','Festival',date '2027-11-14',date '2027-11-14'),
+('52b93904-b00e-5051-a225-889e03a720b3','Christmas','Festival',date '2027-12-25',date '2027-12-25'))
+insert into public.school_holidays(id,title,kind,from_date,to_date)
+select d.id::uuid,d.title,d.kind,d.from_date,d.to_date from defaults d cross join first_run
+where not exists (select 1 from public.school_holidays h where h.from_date<=d.from_date and h.to_date>=d.to_date)
+on conflict (id) do nothing;
+commit;
