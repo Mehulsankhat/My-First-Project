@@ -1,3 +1,9 @@
+import {mountNotifications} from './notifications.js';
+import {mountActivityLogs,recordPortalEvent} from './activity-logs.js';
+import {mountHolidays,fetchHolidays,holidayName} from './holidays.js';
+import { mountTeacherLeave } from './teacher-leave.js';
+import { printReport, reportTable } from './print-report.js';
+import { mountTimetable } from './timetable.js';
 import "./style.css";
 import { supabase, supabaseConfigured } from "./supabase.js";
 
@@ -560,6 +566,7 @@ async function renderPortal() {
         const profile=await getStaffProfile(data.user.id);
         const validRole=selectedLoginRole==='teacher'?profile.role==='teacher':['admin','principal'].includes(profile.role);
         if(!validRole){await supabase.auth.signOut();errorBox.textContent=selectedLoginRole==='teacher'?'Only approved teachers can use Teacher Login.':'Only the authorized Principal account can use Admin and Principal Login.';button.disabled=false;return;}
+        await recordPortalEvent(supabase,'Portal login');
         await renderPortal();
       }catch{const message=await staffLoginMessage();await supabase.auth.signOut();errorBox.textContent=message;button.disabled=false;}
     });
@@ -583,7 +590,10 @@ async function renderPortal() {
     return;
   }
 
-  const studentQuery = supabase.from("students").select("id,admission_no,full_name,standard,stream,division,roll_no,guardian_name,guardian_phone,status,photo_url");
+  const academicYearResult = await supabase.from('academic_years').select('year,active').order('year');
+  const academicYears = academicYearResult.data || [];
+  const activeAcademicYear = academicYears.find(y=>y.active)?.year || '2026-27';
+  const studentQuery = supabase.from("students").select("id,admission_no,full_name,standard,stream,division,roll_no,guardian_name,guardian_phone,status,photo_url,date_of_birth,gender,address");
   const marksQuery = supabase.from("exam_marks").select("id,student_id,academic_year,exam_name,subject,marks_obtained,max_marks,remarks,created_at");
   const [noticeResult, homeworkResult, studentResult, marksResult, galleryResult] = await Promise.all([
     supabase.from("notices").select("id,title,details,created_at").order("created_at", { ascending: false }),
@@ -629,7 +639,7 @@ async function renderPortal() {
     <main class="portal-page portal-dashboard">
       <header class="portal-topbar"><a class="portal-brand" href="#home"><img src="/school-logo.jpeg" alt="School logo"/><span>GSS Bildi<br><small>Staff Portal</small></span></a><div class="portal-user"><span>${escapeHtml(profile.full_name)}</span><button id="logoutBtn" class="portal-logout">Log out</button></div></header>
       <div class="portal-content"><a class="portal-back" href="#home">← Public website</a>
-        <div class="portal-welcome"><div><p class="portal-kicker">STAFF DASHBOARD</p><h1>${isAdmin ? "Principal / Admin Dashboard" : "Teacher Dashboard"}</h1><p class="portal-muted">${isAdmin ? "Manage school announcements and review homework." : "Share homework and class learning updates."}</p></div><span class="role-chip">${profile.role.toUpperCase()}</span></div>
+        <div class="portal-welcome"><div><p class="portal-kicker">STAFF DASHBOARD</p><h1>${profile.role === "principal" ? "Principal Dashboard" : isAdmin ? "Admin Dashboard" : "Teacher Dashboard"}</h1><p class="portal-muted">${isAdmin ? "Manage school announcements and review homework." : "Share homework and class learning updates."}</p></div><span class="role-chip">${profile.role.toUpperCase()}</span></div>
         <div class="portal-stats"><article><span>📢</span><b>${notices.length}</b><small>Notices</small></article><article><span>📘</span><b>${homework.length}</b><small>Homework posts</small></article><article><span>🎓</span><b>${students.length}</b><small>Students</small></article><article><span>🔐</span><b>${isAdmin ? "Full" : `Std ${assignedStandard || "Not assigned"}`}</b><small>Access level</small></article></div>
         ${noticeResult.error ? `<p class="portal-error">Notices: ${escapeHtml(noticeResult.error.message)}</p>` : ""}
         ${homeworkResult.error ? `<p class="portal-error">Homework: ${escapeHtml(homeworkResult.error.message)}</p>` : ""}
@@ -656,12 +666,12 @@ async function renderPortal() {
           <form id="examMarksForm" class="portal-form portal-inline-form">
             <input id="markEditId" type="hidden" />
             <label>Student<select id="markStudent" required><option value="">Select student</option>${students.map(st=>`<option value="${st.id}">${escapeHtml(st.full_name)} · GR ${escapeHtml(st.admission_no)} · Std ${escapeHtml(st.standard)}-${escapeHtml(st.division||"A")}</option>`).join("")}</select></label>
-            <label>Academic year<input id="markYear" required value="2026-27" maxlength="12" /></label>
+            <label>Academic year<input id="markYear" required value="${escapeHtml(activeAcademicYear)}" maxlength="12" /></label>
             <label>Exam name<input id="markExam" required placeholder="Annual / Unit Test 1" maxlength="80" /></label>
             <label>Subject<input id="markSubject" required placeholder="Gujarati / English / Maths" maxlength="80" /></label>
             <label>Marks obtained<input id="markObtained" type="number" min="0" step="0.01" required /></label>
             <label>Maximum marks<input id="markMaximum" type="number" min="0.01" step="0.01" value="100" required /></label>
-            <label>Remarks<input id="markRemarks" maxlength="200" /></label>
+            <label>Remarks<input id="markRemarks" maxlength="200" placeholder="AB for absent (enter 0 marks)" /></label>
             <button class="portal-primary" type="submit" id="saveMarksBtn">Save marks</button>
             <button class="portal-secondary" type="button" id="cancelMarksEdit" hidden>Cancel edit</button>
             <p id="marksError" class="portal-error"></p>
@@ -670,7 +680,7 @@ async function renderPortal() {
             <label>Filter standard<select id="marksFilterStandard"><option value="">All standards</option>${(isAdmin ? ["9","10","11","12"] : [assignedStandard]).filter(Boolean).map(v=>`<option value="${v}">Std ${v}</option>`).join("")}</select></label>
             <label>Filter exam<input id="marksFilterExam" placeholder="Search exam name" /></label>
             <label>Division<select id="marksFilterDivision"><option value="">All divisions</option>${[...new Set(students.map(st=>st.division||"A"))].sort().map(v=>`<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join("")}</select></label>
-            <label>Academic year<input id="marksBulkYear" value="2026-27" maxlength="12" /></label>
+            <label>Academic year<input id="marksBulkYear" value="${escapeHtml(activeAcademicYear)}" maxlength="12" /></label>
             <label>Exact exam name<input id="marksBulkExam" placeholder="e.g. First Exam" maxlength="80" /></label>
             <label>Subjects (comma separated)<input id="marksBulkSubjects" value="ગુજરાતી,અંગ્રેજી,હિન્દી,સંસ્કૃત,ગણિત,વિજ્ઞાન,સામાજિક વિજ્ઞાન,IT/ITes" /></label>
             <label>Maximum marks per subject<input id="marksBulkMaximum" type="number" value="50" min="1" step="0.01" /></label>
@@ -684,23 +694,24 @@ async function renderPortal() {
           </div>
           <div class="portal-list" id="examMarksList">${(()=>{const groups=new Map();examMarks.forEach(m=>{const key=[m.student_id,m.academic_year,m.exam_name].join('|');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(m)});return [...groups.values()].map((group,i)=>{const st=students.find(x=>String(x.id)===String(group[0].student_id));const total=group.reduce((n,m)=>n+Number(m.marks_obtained),0),max=group.reduce((n,m)=>n+Number(m.max_marks),0);return `<article class="student-result-group"><div class="student-result-heading">${studentPhotoUrls[st?.id]?`<img class="result-card-photo" src="${escapeHtml(studentPhotoUrls[st.id])}" alt="Student photo">`:''}<div><b>${escapeHtml(st?.full_name||'Unknown student')}</b><p>GR ${escapeHtml(st?.admission_no||'—')} · Std ${escapeHtml(st?.standard||'—')} · ${escapeHtml(group[0].exam_name)} · ${escapeHtml(group[0].academic_year)}</p></div></div><div class="student-result-stats"><span><small>Total Marks</small><strong>${total.toFixed(2)} / ${max.toFixed(2)}</strong></span><span><small>Percentage</small><strong>${max?(total/max*100).toFixed(2):'0.00'}%</strong></span><span><small>Subjects</small><strong>${group.length}</strong></span></div><button class="portal-primary" type="button" data-view-mark-group="${i}">View Result</button> <button class="portal-secondary" type="button" data-edit-mark-group="${i}">Edit Marks</button><div data-mark-group-detail="${i}" class="student-result-detail" hidden><div class="result-table-wrap"><table class="result-table"><thead><tr><th>Subject</th><th>Obtained</th><th>Maximum</th><th>Actions</th></tr></thead><tbody>${group.map(m=>`<tr><td>${escapeHtml(m.subject)}</td><td>${m.marks_obtained}</td><td>${m.max_marks}</td><td><button type="button" class="portal-primary" data-edit-mark="${m.id}">Edit</button> <button type="button" class="portal-delete" data-delete-mark="${m.id}">Delete</button></td></tr>`).join('')}</tbody></table></div></div></article>`}).join('')||'<p class="portal-muted">No marks added yet.</p>'})()}</div>
           <section class="result-report-panel" id="resultReportPanel">
-            <h3>Automatic Result, Percentage & Top 10</h3>
+            <h3>Advanced Result Management</h3>
             <p class="portal-muted">Select one standard, academic year and exam. Percentage is calculated from total obtained marks ÷ total maximum marks. A student passes only when every subject meets the pass percentage.</p>
             <div class="portal-form portal-inline-form result-filters">
               <label>Standard<select id="resultStandard"><option value="">Select standard</option>${["9","10","11","12"].map(v=>`<option value="${v}">Std ${v}</option>`).join("")}</select></label>
-              <label>Academic year<input id="resultYear" value="2026-27" maxlength="12" /></label>
-              <label>Exam name<input id="resultExam" placeholder="Enter exact exam name" /></label>
-              <label>Pass percentage (%)<input id="resultPassMark" type="number" min="0" max="100" step="0.01" value="33" /></label>
+              <label>Academic year<input id="resultYear" value="${escapeHtml(activeAcademicYear)}" maxlength="12" /></label>
+              <label>Exam name<input id="resultExam" list="resultExamOptions" placeholder="Select or enter exam" /></label>
+              <datalist id="resultExamOptions">${[...new Set(["Unit Test 1","Term 1","Term 2","Annual Exam",...examMarks.map(m=>m.exam_name)])].map(x=>`<option value="${escapeHtml(x)}"></option>`).join("")}</datalist><label>Pass percentage (%)<input id="resultPassMark" type="number" min="0" max="100" step="0.01" value="33" /></label>
               <button class="portal-primary" type="button" id="generateResult">Generate result</button>
               <button class="portal-primary" type="button" id="downloadResultCsv" disabled>Download result Excel CSV</button>
               <button class="portal-primary" type="button" id="downloadTop10Csv" disabled>Download Top 10 CSV</button>
             </div>
             <p id="resultReportMessage" class="portal-muted" aria-live="polite">Choose standard and enter exact exam name to generate the result.</p>
-            <div class="portal-list" id="resultReportList"></div>
+            <div id="advancedResultSummary"></div><div class="portal-form portal-inline-form"><label>Result filter<select id="advancedResultFilter"><option value="ALL">All students</option><option value="TOP">Top 10 passed students</option><option value="PASS">Pass students</option><option value="FAIL">Fail students</option><option value="AB">Absent (all recorded subjects)</option><option value="PENDING">No marks / incomplete</option></select></label><button type="button" class="portal-secondary" id="downloadFilteredResults" disabled>Download filtered CSV</button></div><div class="portal-list" id="resultReportList"></div>
           </section>
         </section>
         <section class="portal-panel">
-          <h2>Student Management</h2>
+          <h2>Advanced Student Management</h2>
+          <div class="dashboard-metrics"><article><small>Total students</small><strong>${students.length}</strong></article><article><small>Active</small><strong>${students.filter(x=>x.status==='active').length}</strong></article><article><small>Inactive / transferred</small><strong>${students.filter(x=>x.status!=='active').length}</strong></article></div>
           ${studentResult.error ? `<p class="portal-error">Students table not ready: ${escapeHtml(studentResult.error.message)}. Run the supplied Supabase schema SQL first.</p>` : ""}
           ${`<form id="studentForm" class="portal-form portal-inline-form">
             <label>Admission / GR No.<input id="studentAdmission" required maxlength="30" /></label>
@@ -711,7 +722,7 @@ async function renderPortal() {
             <label>Roll No.<input id="studentRoll" type="number" min="1" /></label>
             <label>Guardian name<input id="guardianName" required maxlength="120" placeholder="Enter parent / guardian name" /></label>
             <label>Guardian phone<input id="guardianPhone" type="tel" required maxlength="20" placeholder="Enter guardian mobile number" /></label>
-            <label>Student photo (optional; JPG, PNG, WebP, max 3 MB)<input id="studentPhotoFile" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+            <label>Date of birth<input id="studentDob" type="date" max="${today}" /></label><label>Gender<select id="studentGender"><option value="">Not specified</option><option>Male</option><option>Female</option><option>Other</option></select></label><label>Address<input id="studentAddress" maxlength="300" /></label><label>Student photo (optional; JPG, PNG, WebP, max 3 MB)<input id="studentPhotoFile" type="file" accept="image/jpeg,image/png,image/webp" /></label>
             <button class="portal-primary" type="submit">Add student</button><p id="studentError" class="portal-error"></p>
           </form>`}
           <section class="portal-bulk-upload">
@@ -729,7 +740,7 @@ async function renderPortal() {
             </div>
           </section>
           <label class="student-search-label">Search students<input id="studentSearch" type="search" placeholder="Search by GR number, name, standard or division..." /></label>
-          <div class="portal-list" id="studentList">${students.length ? students.map(st=>`<article data-student-row data-search="${escapeHtml([st.admission_no,st.full_name,st.standard,st.stream,st.division,st.roll_no].join(" ").toLowerCase())}"><div class="student-detail-with-photo">${studentPhotoUrls[st.id] ? `<img class="student-profile-photo" src="${escapeHtml(studentPhotoUrls[st.id])}" alt="Photo of ${escapeHtml(st.full_name)}" />` : `<span class="student-profile-placeholder">No photo</span>`}<div><b>${escapeHtml(st.full_name)}</b><p>GR: ${escapeHtml(st.admission_no)} · Std ${escapeHtml(st.standard)}${st.stream && st.stream !== "General" ? " · "+escapeHtml(st.stream) : ""}-${escapeHtml(st.division || "A")} · Roll: ${st.roll_no ?? "—"}</p>${(st.guardian_name || st.guardian_phone) ? `<small>Guardian: ${escapeHtml(st.guardian_name || "—")} · Phone: ${escapeHtml(st.guardian_phone || "—")}</small>` : ""}</div></div><div class="student-actions"> <button type="button" class="portal-primary" data-id-card="${st.id}">Print ID</button>${isAdmin ? `<button type="button" class="portal-primary" data-edit-student="${st.id}">Edit</button><button type="button" class="portal-primary" data-student-photo="${st.id}">${st.photo_url ? "Change Photo" : "Add Photo"}</button>${st.photo_url ? `<button type="button" class="portal-delete" data-remove-student-photo="${st.id}">Remove Photo</button>` : ""}<button class="portal-delete" data-delete-student="${st.id}">Delete</button>` : ""}</div></article>`).join("") : `<p class="portal-muted">No students added yet.</p>`}</div>
+          <div class="attendance-tools"><label>Standard<select id="studentFilterStd"><option value="">All accessible standards</option>${(isAdmin?['9','10','11','12']:[assignedStandard]).filter(Boolean).map(v=>`<option>${escapeHtml(v)}</option>`).join('')}</select></label><label>Status<select id="studentFilterStatus"><option value="">All statuses</option><option>active</option><option>inactive</option><option>transferred</option></select></label><button class="portal-primary" id="studentExport">Export CSV</button><button class="portal-primary" id="studentPrint">Print / PDF</button><span id="studentFilteredCount"></span></div><div class="portal-list" id="studentList">${students.length ? students.map(st=>`<article data-student-row data-id="${st.id}" data-standard="${escapeHtml(st.standard)}" data-status="${escapeHtml(st.status)}" data-search="${escapeHtml([st.admission_no,st.full_name,st.standard,st.stream,st.division,st.roll_no].join(" ").toLowerCase())}"><div class="student-detail-with-photo">${studentPhotoUrls[st.id] ? `<img class="student-profile-photo" src="${escapeHtml(studentPhotoUrls[st.id])}" alt="Photo of ${escapeHtml(st.full_name)}" />` : `<span class="student-profile-placeholder">No photo</span>`}<div><b>${escapeHtml(st.full_name)}</b><p>GR: ${escapeHtml(st.admission_no)} · Std ${escapeHtml(st.standard)}${st.stream && st.stream !== "General" ? " · "+escapeHtml(st.stream) : ""}-${escapeHtml(st.division || "A")} · Roll: ${st.roll_no ?? "—"}</p>${(st.guardian_name || st.guardian_phone) ? `<small>Guardian: ${escapeHtml(st.guardian_name || "—")} · Phone: ${escapeHtml(st.guardian_phone || "—")}</small>` : ""}</div></div><div class="student-actions"> <button type="button" class="portal-primary" data-id-card="${st.id}">Print ID</button><button class="portal-primary" data-view-student="${st.id}">Profile</button>${isAdmin?`<button class="portal-primary" data-certificate="${st.id}" data-kind="Bonafide">Bonafide</button><button class="portal-primary" data-certificate="${st.id}" data-kind="Leaving">LC draft</button><button class="portal-primary" data-status-student="${st.id}">Change status</button>`:''}${isAdmin ? `<button type="button" class="portal-primary" data-edit-student="${st.id}">Edit</button><button type="button" class="portal-primary" data-student-photo="${st.id}">${st.photo_url ? "Change Photo" : "Add Photo"}</button>${st.photo_url ? `<button type="button" class="portal-delete" data-remove-student-photo="${st.id}">Remove Photo</button>` : ""}` : ""}</div></article>`).join("") : `<p class="portal-muted">No students added yet.</p>`}</div>
         </section>
         <section class="portal-panel" id="attendancePanel">
           <h2>Daily Attendance & Reports</h2>
@@ -738,11 +749,57 @@ async function renderPortal() {
           <div id="attendanceSummary" class="attendance-tools"></div>
           <form id="attendanceForm" class="portal-form"><div id="attendanceList"></div><div class="attendance-tools"><button type="button" class="portal-primary" id="attendanceAll">Mark all present</button><button type="submit" class="portal-primary" id="attendanceSave">Save selected date attendance</button></div></form>
           <div class="attendance-tools"><button type="button" class="portal-primary" id="attendanceCsv">Download Excel (CSV)</button><button type="button" class="portal-primary" id="attendancePrint">Print / Save PDF</button></div>
-          <h3>Monthly attendance report</h3><div class="attendance-tools"><label>Month <input type="month" id="attendanceMonth" value="${today.slice(0,7)}" max="${today.slice(0,7)}"></label><button type="button" class="portal-primary" id="attendanceMonthly">Download monthly Excel (CSV)</button></div>
+          <h3>Monthly attendance report</h3><div class="attendance-tools"><label>Month <input type="month" id="attendanceMonth" value="${today.slice(0,7)}" max="${today.slice(0,7)}"></label><button type="button" class="portal-primary" id="attendanceMonthly">Download monthly Excel (CSV)</button><button type="button" class="portal-primary" id="attendanceMonthlyPrint">Monthly Print / Save PDF</button></div>
+          <h3>Individual student attendance report</h3>
+          <div class="attendance-tools"><label>Search name / GR<input id="individualSearch" type="search" placeholder="Name or GR number"></label><label>Student<select id="individualStudent"></select></label><label>From<input id="individualFrom" type="date" value="${today.slice(0,7)}-01" max="${today}"></label><label>To<input id="individualTo" type="date" value="${today}" max="${today}"></label><button type="button" class="portal-primary" id="individualGenerate">Generate report</button><button type="button" class="portal-primary" id="individualPrint" disabled>Print / Save PDF</button></div><p id="individualMessage" role="status"></p><div id="individualReport"></div>
         </section>
         <section class="portal-panel"><h2>${isAdmin ? "Recent homework" : "Saved homework"}</h2><div class="portal-list">${homework.length ? homework.map(h=>`<article><div><b>${escapeHtml(h.class_name)} · ${escapeHtml(h.subject)}</b><p>${escapeHtml(h.details)}</p></div><small>${new Date(h.created_at).toLocaleDateString()}</small></article>`).join("") : `<p class="portal-muted">No homework posted yet.</p>`}</div></section>
       </div>
     </main>`;
+
+  // Dashboard navigation preserves the existing forms and their event handlers.
+  const content = app.querySelector('.portal-content');
+  const dashboard = app.querySelector('.portal-dashboard');
+  const yearPanel=document.createElement('section');yearPanel.className='portal-panel';
+  yearPanel.innerHTML=`<h2>Academic Year Management</h2><div class="dashboard-metrics"><article><small>Active academic year</small><strong>${escapeHtml(activeAcademicYear)}</strong></article></div>${academicYearResult.error?'<p class="portal-error">Run academic-year-management.sql in Supabase first.</p>':`<div class="portal-list">${academicYears.map(y=>`<article><b>${escapeHtml(y.year)}</b><span>${y.active?'Active':'Inactive'}</span>${isAdmin&&!y.active?`<button class="portal-primary" data-activate-year="${escapeHtml(y.year)}">Set active</button>`:''}</article>`).join('')}</div>${isAdmin?'<form id="academicYearForm" class="portal-form"><label>New academic year (YYYY-YY)<input id="newAcademicYear" required pattern="[0-9]{4}-[0-9]{2}" placeholder="2027-28"></label><button class="portal-primary">Create academic year</button></form>':''}`}<p class="portal-muted">Active year sets the default for marks entry and result reports. Existing student classes and records are unchanged. Promotion history is available below for administrators.</p><p id="academicYearMessage" role="alert"></p>`;
+  content.append(yearPanel);
+  if(!academicYearResult.error){const b=document.createElement('button');b.className='portal-primary';b.textContent='Print academic years / Save PDF';yearPanel.append(b);b.onclick=()=>printReport('Academic year report',reportTable(['Year','Status'],academicYears.map(y=>[y.year,y.active?'Active':'Inactive'])));}
+  async function manageYear(year,activate){const {error}=await supabase.rpc('manage_academic_year',{p_year:year,p_activate:activate});if(error){yearPanel.querySelector('#academicYearMessage').textContent=error.message;return;}await renderPortal();}
+  yearPanel.querySelector('#academicYearForm')?.addEventListener('submit',e=>{e.preventDefault();manageYear(yearPanel.querySelector('#newAcademicYear').value.trim(),false);});
+  yearPanel.querySelectorAll('[data-activate-year]').forEach(b=>b.onclick=()=>{if(confirm('Set active academic year? Existing records will not change.'))manageYear(b.dataset.activateYear,true);});
+  if(isAdmin){
+    const historyResult=await supabase.from('student_year_history').select('*').order('academic_year');
+    const history=historyResult.data||[];
+    const panel=document.createElement('div');
+    panel.innerHTML=`<h3>Student Promotion &amp; Year-wise Records</h3>${historyResult.error?'<p class="portal-error">Run student-promotion.sql first.</p>':`<p>Source: ${escapeHtml(activeAcademicYear)}. Select next year and confirm each student's decision. Current class changes immediately; complete promotion before activating the next year.</p><label>Destination year <select id="promotionYear">${academicYears.filter(y=>!y.active&&Number(y.year.slice(0,4))===Number(activeAcademicYear.slice(0,4))+1).map(y=>`<option>${escapeHtml(y.year)}</option>`).join('')}</select></label><div class="result-table-wrap"><table class="result-table"><thead><tr><th>Select</th><th>Student</th><th>Standard</th><th>Decision</th><th>Std 11 stream</th></tr></thead><tbody>${students.filter(st=>st.status==='active'&&['9','10','11','12'].includes(String(st.standard))).map(st=>`<tr data-promotion-id="${st.id}"><td><input type="checkbox" aria-label="Select student"></td><td>${escapeHtml(st.full_name)} · ${escapeHtml(st.admission_no)}</td><td>${escapeHtml(st.standard)}</td><td><select aria-label="Decision"><option value="repeat">Repeat</option><option value="${st.standard==='12'?'complete':'promote'}">${st.standard==='12'?'Complete':'Promote to '+(Number(st.standard)+1)}</option></select></td><td>${st.standard==='10'?'<input aria-label="Stream" placeholder="Confirm stream">':'—'}</td></tr>`).join('')}</tbody></table></div><button type="button" class="portal-primary" id="runPromotion">Confirm selected students</button><p id="promotionMessage" role="alert"></p><h3>Year-wise enrollment history</h3><label>Year <select id="historyYear">${academicYears.map(y=>`<option>${escapeHtml(y.year)}</option>`).join('')}</select></label><div id="historyRows"></div>`}`;
+    yearPanel.append(panel);
+    const drawHistory=()=>{const y=panel.querySelector('#historyYear').value;panel.querySelector('#historyRows').innerHTML=`<div class="result-table-wrap"><table class="result-table"><thead><tr><th>Student</th><th>Standard</th><th>Division</th><th>Roll</th><th>Status</th></tr></thead><tbody>${history.filter(h=>h.academic_year===y).map(h=>`<tr><td>${escapeHtml(students.find(st=>String(st.id)===String(h.student_id))?.full_name||h.student_id)}</td><td>${escapeHtml(h.standard)}</td><td>${escapeHtml(h.division||'')}</td><td>${escapeHtml(h.roll_no??'')}</td><td>${escapeHtml(h.status)}</td></tr>`).join('')}</tbody></table></div>`;};
+    if(!historyResult.error){panel.querySelector('#historyYear').onchange=drawHistory;drawHistory();const hb=document.createElement('button');hb.className='portal-primary';hb.textContent='Print enrollment history / Save PDF';panel.append(hb);hb.onclick=()=>printReport('Student promotion / enrollment history',panel.querySelector('#historyRows table').outerHTML,{subtitle:panel.querySelector('#historyYear').value,landscape:true});panel.querySelector('#runPromotion').onclick=async e=>{const button=e.currentTarget,msg=panel.querySelector('#promotionMessage'),year=panel.querySelector('#promotionYear').value;const selected=[...panel.querySelectorAll('[data-promotion-id]')].filter(r=>r.querySelector('input[type=checkbox]').checked).map(r=>({id:Number(r.dataset.promotionId),action:r.querySelector('select').value,stream:r.querySelector('input[aria-label="Stream"]')?.value||null}));if(!year||!selected.length){msg.textContent='Select destination year and students.';return;}if(!confirm(`Process ${selected.length} students? Current classes will change immediately.`))return;button.disabled=true;try{const {data,error}=await supabase.rpc('promote_school_students',{p_from:activeAcademicYear,p_to:year,p_students:selected});if(error)throw error;alert(`${data} students processed.`);await renderPortal();}catch(error){msg.textContent=error.message;button.disabled=false;}};}
+  }
+  const timetablePanel=document.createElement('section'); timetablePanel.className='portal-panel'; content.append(timetablePanel); mountTimetable(timetablePanel,{supabase,isAdmin,academicYears,activeAcademicYear,teacherDirectory,escapeHtml});
+  const leavePanel=document.createElement('section'); leavePanel.className='portal-panel'; content.append(leavePanel); mountTeacherLeave(leavePanel,{supabase,isAdmin,userId:session.user.id,escapeHtml});
+  const holidayPanel=document.createElement('section'); holidayPanel.className='portal-panel'; content.append(holidayPanel); mountHolidays(holidayPanel,{supabase,isAdmin,escapeHtml});
+  if(isAdmin){const auditPanel=document.createElement('section');auditPanel.className='portal-panel';content.append(auditPanel);mountActivityLogs(auditPanel,{supabase,escapeHtml});}
+  const notificationPanel=document.createElement('section');notificationPanel.className='portal-panel';content.append(notificationPanel);mountNotifications(notificationPanel,{supabase,isAdmin,escapeHtml,userId:session.user.id,topbar:dashboard.querySelector('.portal-topbar')});
+  const sections = [...content.children].filter(el => el.matches('section.portal-panel'));
+  const groups = [['overview','Overview','▦'],['students','Students','🎓'],['teachers','Teachers & approvals','👥'],['attendance','Attendance','▣'],['results','Exams & results','▤'],['academic','Academic Year','▦'],['timetable','School Timetable','▦'],['leave','Teacher Leave','▣'],['holidays','School Holidays','▦'],['activity','Activity & Security Logs','▤'],['notifications','Notifications','🔔'],['homework','Homework','📘'],['notices','Notices','🔔'],['gallery','Gallery','▧']];
+  const classify = el => {const h=el.querySelector('h2')?.textContent.toLowerCase()||'';return h==='notifications'?'notifications':h.includes('activity & security')?'activity':h.includes('school holiday')?'holidays':h.includes('teacher leave')?'leave':h.includes('school timetable')?'timetable':h.includes('academic year')?'academic':/teacher registration|staff account/.test(h)?'teachers':h.includes('student management')?'students':h.includes('attendance')?'attendance':/examination|marks|result/.test(h)?'results':h.includes('homework')?'homework':h.includes('notice')?'notices':h.includes('gallery')?'gallery':'overview';};
+  sections.forEach(el=>el.dataset.dashboardGroup=classify(el));
+  const overview=document.createElement('section');overview.className='portal-panel dashboard-overview';
+  overview.innerHTML=`<h2>School overview</h2><div class="dashboard-metrics">${isAdmin?`<article><small>Approved teachers</small><strong>${teacherDirectoryError?'Unavailable':teacherDirectory.filter(t=>t.account_status==='approved').length}</strong></article><article><small>Pending approvals</small><strong>${registrationError?'Unavailable':registrationRequests.length}</strong></article>`:''}<article><small>Students with marks</small><strong>${marksResult.error?'Unavailable':new Set(examMarks.map(m=>m.student_id)).size}</strong></article><article><small>Today's attendance</small><strong id="dashboardAttendanceCount">Loading…</strong></article></div><h3>Class-wise students</h3><div class="dashboard-metrics">${(isAdmin?['9','10','11','12']:assignedStandard?[String(assignedStandard)]:[]).map(v=>`<article><small>Std ${escapeHtml(v)}</small><strong>${studentResult.error?'Unavailable':students.filter(st=>String(st.standard)===v).length}</strong></article>`).join('')}</div><p id="dashboardAttendanceBreakdown" class="portal-muted"></p><h3>Recent homework</h3>${homework.slice(0,3).map(h=>`<p>${escapeHtml(h.class_name)} · ${escapeHtml(h.subject)}</p>`).join('')||'<p>No homework available.</p>'}`;
+  content.querySelector('.portal-stats').after(overview);
+  const sidebar=document.createElement('aside');sidebar.className='dashboard-sidebar';sidebar.innerHTML=`<div class="dashboard-side-brand"><img src="/school-logo.jpeg" alt=""><div>GSS Bildi<small>${escapeHtml(profile.role.toUpperCase())} PORTAL</small></div></div><label class="dashboard-search">Find menu<input type="search" placeholder="Search menu…" aria-label="Search dashboard menu"></label><nav aria-label="Staff dashboard">${groups.filter(([id])=>id==='overview'||sections.some(el=>el.dataset.dashboardGroup===id)).map(([id,label,icon])=>`<button type="button" data-dashboard-tab="${id}"><span aria-hidden="true">${icon}</span>${label}</button>`).join('')}</nav><a href="#home">← Public website</a><button type="button" id="dashboardLogout">Log out</button>`;
+  dashboard.prepend(sidebar);
+  const toggle=document.createElement('button');toggle.type='button';toggle.className='dashboard-toggle';toggle.textContent='☰ Menu';toggle.setAttribute('aria-expanded','true');dashboard.querySelector('.portal-topbar').prepend(toggle);
+  const buttons=[...sidebar.querySelectorAll('[data-dashboard-tab]')];
+  const overviewNodes=[content.querySelector('.portal-stats'),overview];
+  function selectDashboardTab(id){if(!buttons.some(b=>b.dataset.dashboardTab===id))id='overview';sections.forEach(el=>el.hidden=el.dataset.dashboardGroup!==id);overviewNodes.forEach(el=>el.hidden=id!=='overview');buttons.forEach(b=>{b.classList.toggle('active',b.dataset.dashboardTab===id);b.setAttribute('aria-current',b.dataset.dashboardTab===id?'page':'false');});try{sessionStorage.setItem('school-dashboard-'+profile.role,id);}catch{} }
+  buttons.forEach(b=>b.onclick=()=>{selectDashboardTab(b.dataset.dashboardTab);if(innerWidth<=800){dashboard.classList.add('dashboard-collapsed');toggle.setAttribute('aria-expanded','false');}window.scrollTo({top:0,behavior:'smooth'});});
+  sidebar.querySelector('input').oninput=e=>buttons.forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
+  toggle.onclick=()=>{dashboard.classList.toggle('dashboard-collapsed');toggle.setAttribute('aria-expanded',String(!dashboard.classList.contains('dashboard-collapsed')));};
+  if(innerWidth<=800){dashboard.classList.add('dashboard-collapsed');toggle.setAttribute('aria-expanded','false');}
+  sidebar.querySelector('#dashboardLogout').onclick=()=>dashboard.querySelector('#logoutBtn').click();
+  let initialTab='overview';try{initialTab=sessionStorage.getItem('school-dashboard-'+profile.role)||'overview';}catch{}selectDashboardTab(initialTab);
 
   document.querySelectorAll("[data-approve-registration]").forEach(btn=>btn.addEventListener("click",async()=>{btn.disabled=true;const {error}=await supabase.rpc("approve_staff_registration",{request_id:btn.dataset.approveRegistration});if(error){alert(error.message);btn.disabled=false;}else await renderPortal();}));
   document.querySelectorAll("[data-reject-registration]").forEach(btn=>btn.addEventListener("click",async()=>{btn.disabled=true;const {error}=await supabase.rpc("reject_staff_registration",{request_id:btn.dataset.rejectRegistration});if(error){alert(error.message);btn.disabled=false;}else await renderPortal();}));
@@ -804,8 +861,9 @@ async function renderPortal() {
         division: document.querySelector("#studentDivision").value.trim() || "A",
         roll_no: document.querySelector("#studentRoll").value ? Number(document.querySelector("#studentRoll").value) : null,
         guardian_name: document.querySelector("#guardianName").value.trim(),
-        guardian_phone: document.querySelector("#guardianPhone").value.trim()
+        guardian_phone: document.querySelector("#guardianPhone").value.trim(), date_of_birth: document.querySelector("#studentDob").value||null, gender: document.querySelector("#studentGender").value||null, address: document.querySelector("#studentAddress").value.trim()||null
       };
+      if (!isAdmin && payload.standard !== assignedStandard) { errorBox.textContent="Only your assigned standard is allowed."; button.disabled=false; return; }
       if (!payload.guardian_name || !payload.guardian_phone) {
         errorBox.textContent = "Please enter guardian name and phone number.";
         button.disabled = false;
@@ -851,6 +909,7 @@ async function renderPortal() {
       const status=document.querySelector("#bulkStudentStatus"), preview=document.querySelector("#bulkStudentPreview"), file=document.querySelector("#bulkStudentFile").files[0];
       const standard=document.querySelector("#bulkStandard").value, stream=(standard==="9"||standard==="10")?"General":document.querySelector("#bulkStream").value;
       document.querySelector("#confirmStudentUpload").hidden=true; bulkRows=[];
+      if(!isAdmin && standard!==assignedStandard){status.textContent="Only your assigned standard is allowed.";return;}
       if(!file){status.textContent="Please select a CSV file first.";return;}
       // Handle UTF-8 BOM, Excel CSV exports, and optional semicolon delimiters.
       const csvText=(await file.text()).replace(/^\uFEFF/,"");
@@ -908,10 +967,46 @@ async function renderPortal() {
       if(error){status.textContent="Upload failed: "+error.message;button.disabled=false;}
       else {status.textContent=`Successfully uploaded ${bulkRows.length} students.`;await renderPortal();}
     });
-    document.querySelector("#studentSearch")?.addEventListener("input", event => {
-      const q=event.target.value.trim().toLowerCase();
-      document.querySelectorAll("[data-student-row]").forEach(row=>row.hidden=!row.dataset.search.includes(q));
-    });
+    const visibleStudents=()=>students.filter(st=>{const q=document.querySelector('#studentSearch').value.trim().toLowerCase(),std=document.querySelector('#studentFilterStd').value,status=document.querySelector('#studentFilterStatus').value;return (!std||String(st.standard)===std)&&(!status||st.status===status)&&[st.admission_no,st.full_name,st.standard,st.stream,st.division,st.roll_no].join(' ').toLowerCase().includes(q);});
+    const filterStudents=()=>{const ids=new Set(visibleStudents().map(x=>String(x.id)));document.querySelectorAll('[data-student-row]').forEach(row=>row.hidden=!ids.has(row.dataset.id));document.querySelector('#studentFilteredCount').textContent=ids.size+' students';};
+    ['studentSearch','studentFilterStd','studentFilterStatus'].forEach(id=>document.getElementById(id).addEventListener('input',filterStudents));filterStudents();
+    const printStudentDocument=(title,body)=>printReport(title,body,{subtitle:'Academic year: '+activeAcademicYear});
+    const fields=st=>[['GR number',st.admission_no],['Name',st.full_name],['Standard',st.standard],['Stream',st.stream],['Division',st.division],['Roll',st.roll_no],['Date of birth',st.date_of_birth],['Gender',st.gender],['Guardian',st.guardian_name],['Phone',st.guardian_phone],['Address',st.address],['Status',st.status]];
+    const detailTable=st=>`<table>${fields(st).map(([k,v])=>`<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v??'—')}</td></tr>`).join('')}</table>`;
+    document.querySelector('#studentExport').onclick=()=>{const rows=[['GR','Name','Standard','Stream','Division','Roll','Status'],...visibleStudents().map(st=>[st.admission_no,st.full_name,st.standard,st.stream,st.division,st.roll_no,st.status])];const safe=v=>csvEscape(/^[=+@\-]/.test(String(v??''))?"'"+v:v??'');const url=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(r=>r.map(safe).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='students.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+    document.querySelector('#studentPrint').onclick=()=>printStudentDocument('Student register',`<table><tr><th>GR</th><th>Name</th><th>Standard</th><th>Status</th></tr>${visibleStudents().map(st=>`<tr>${[st.admission_no,st.full_name,st.standard,st.status].map(v=>`<td>${escapeHtml(v)}</td>`).join('')}</tr>`).join('')}</table>`);
+    document.querySelectorAll('[data-view-student]').forEach(b=>b.onclick=()=>{const st=students.find(x=>String(x.id)===b.dataset.viewStudent);if(st){const url=studentPhotoUrls[st.id];const photo=url?`<div style="text-align:right;margin:12px 0"><img src="${escapeHtml(url)}" alt="Student photo" style="width:105px;height:135px;object-fit:cover;border:1px solid #aab;border-radius:4px"></div>`:'';printStudentDocument('Student profile',photo+detailTable(st));}});
+    const openLeavingDraft=st=>{
+      const w=window.open('','_blank'); if(!w){alert('Allow pop-ups to open LC draft.');return;}
+      const field=(value='')=>`<textarea rows="1" aria-label="Certificate detail">${escapeHtml(value??'')}</textarea>`;
+      const label=(en,gu)=>`${en}<small>${gu}</small>`;
+      const row=(n,en,gu,value)=>`<tr><th>${n}. ${label(en,gu)}</th><td colspan="3">${field(value)}</td></tr>`;
+      const dob=st.date_of_birth||''; const date=dob?new Date(dob+'T00:00:00'):null;
+      const dobText=date&&!isNaN(date)?date.toLocaleDateString('en-GB'):dob;
+      const logo=new URL(import.meta.env.BASE_URL+'school-logo.jpeg',location.origin).href;
+      w.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Leaving Certificate</title><style>
+      *{box-sizing:border-box}body{margin:0;background:#e8eef5;color:#142c48;font:14px Arial,sans-serif}.sheet{position:relative;background:#fffef7;border:2px solid #173c66;border-radius:8px;max-width:190mm;margin:20px auto;padding:10px}.head{display:flex;align-items:center;gap:10px;background:#173c66;color:white;padding:12px}.head img{width:58px;height:58px;object-fit:contain;background:white;border-radius:50%}.head div{flex:1;text-align:center}h1{font-size:21px;margin:0}h2{text-align:center;font-size:19px;border:2px solid #173c66;border-radius:8px;margin:12px auto;width:fit-content;padding:5px 22px}small{display:block;font-size:11px;margin-top:3px}.draft{text-align:center;color:#a52a2a;font-weight:bold;letter-spacing:3px}.meta{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:8px 0}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #36516c;padding:5px;text-align:left;vertical-align:middle;overflow-wrap:anywhere}th{background:#e9f0f8;font-weight:normal;width:40%}textarea{display:block;width:100%;border:0;border-bottom:1px dotted #8192a5;background:transparent;color:#102d50;font:inherit;resize:vertical;min-height:23px;padding:3px;overflow:hidden} .sign{display:flex;justify-content:space-between;text-align:center;margin:38px 8px 12px}.sign div{border-top:1px solid #173c66;min-width:25%;padding-top:5px}.tools{text-align:center;margin:16px}button{background:#173c66;color:white;border:0;padding:12px 20px;border-radius:6px;cursor:pointer}.note{font-size:11px} @page{size:A4;margin:10mm}@media print{body{background:white;print-color-adjust:exact;-webkit-print-color-adjust:exact}.sheet{margin:0;max-width:none;break-inside:avoid}.tools{display:none}textarea{border:0}.printed-value{white-space:pre-wrap;overflow-wrap:anywhere}}
+      </style></head><body><div class="tools"><p>Verify all fields against the school register before printing and issuing.</p><button id="printLC">Print / Save PDF</button></div><main class="sheet"><header class="head"><img src="${escapeHtml(logo)}" alt="School logo"><div><h1>Government Secondary School – Bildi</h1><div>સરકારી માધ્યમિક શાળા – બિલડી</div></div></header><h2>LEAVING CERTIFICATE<small>શાળા છોડ્યાનું પ્રમાણપત્ર</small></h2><div class="meta"><div>GR No. ${field(st.admission_no)}SSC Index No. ${field()}</div><div>Medium / માધ્યમ ${field('Gujarati')}</div><div>Certificate No. ${field()}HSC Index No. ${field()}</div></div><table>
+      ${row(1,'Full Name of the Student (Surname first)','વિદ્યાર્થીનું પૂરું નામ',st.full_name)}
+      ${row(2,'Religion and Caste','ધર્મ અને જાતિ','')}
+      ${row(3,"Mother’s Name",'માતાનું નામ',st.mother_name)}
+      ${row(4,'Place of Birth (with Taluka / District)','જન્મ સ્થળ (તાલુકો / જિલ્લો)',st.place_of_birth)}
+      <tr><th>5. ${label('Date of Birth (in figures & words)','જન્મ તારીખ અંક અને શબ્દોમાં')}</th><td colspan="3">${field(dobText)}${field()}</td></tr>
+      ${row(6,'Last School Attended','અગાઉની શાળાનું નામ',st.last_school)}
+      ${row(7,'Date of Admission (with class)','પ્રવેશ તારીખ (ધોરણ સહિત)',st.admission_date)}
+      ${row(8,'Date of Leaving School','શાળા છોડ્યાની તારીખ','')}
+      ${row(9,'Standard and Since When','કયા ધોરણમાં અને ક્યારથી',st.standard?'Std '+st.standard:'')}
+      ${row(10,'Reason for Leaving School','શાળા છોડવાનું કારણ','')}
+      <tr><th>11. ${label('Progress','પ્રગતિ')}</th><td>${field()}</td><th>12. ${label('Conduct','વર્તણૂક')}</th><td>${field()}</td></tr>
+      ${row(13,'Remarks','વિશેષ નોંધ','')}
+      <tr><th>${label('Date','તારીખ')}</th><td>${field()}</td><th>UID</th><td>${field(st.uid)}</td></tr></table><p class="note">Valid only after verification against the school general register, authorized signatures and school seal.<br>શાળાના જનરલ રજિસ્ટર સાથે ચકાસણી, અધિકૃત સહી અને શાળાના સિક્કા બાદ જ માન્ય.</p><div class="sign"><div>Clerk<small>કારકુન</small></div><div>Class Teacher<small>વર્ગ શિક્ષક</small></div><div>Principal<small>આચાર્ય</small></div></div><p class="note">School seal: ____________________</p></main></body></html>`);
+      w.document.close();
+      const resize=el=>{el.style.height='auto';el.style.height=el.scrollHeight+'px';};
+      w.document.querySelectorAll('textarea').forEach(el=>{resize(el);el.addEventListener('input',()=>resize(el));});
+      w.document.getElementById('printLC').onclick=()=>{const fields=[...w.document.querySelectorAll('textarea')];const copies=fields.map(el=>{const div=w.document.createElement('div');div.className='printed-value';div.textContent=el.value||' ';el.after(div);el.hidden=true;el.style.display='none';return div;});try{w.print();}finally{copies.forEach(el=>el.remove());fields.forEach(el=>{el.hidden=false;el.style.display='';});}};
+    };
+    document.querySelectorAll('[data-certificate]').forEach(b=>b.onclick=()=>{if(!isAdmin)return;const st=students.find(x=>String(x.id)===b.dataset.certificate);if(!st)return;if(b.dataset.kind==='Leaving'){openLeavingDraft(st);return;}printStudentDocument(b.dataset.kind+' Certificate – DRAFT',detailTable(st)+'<p>Certificate number: __________ Date: __________</p><p>Reason / remarks: __________________________</p><p>Subject to verification of the school register.</p><p>Principal signature and school seal: __________________</p>');});
+    document.querySelectorAll('[data-status-student]').forEach(b=>b.onclick=async()=>{if(!isAdmin)return;const st=students.find(x=>String(x.id)===b.dataset.statusStudent);const status=prompt('Status: active, inactive or transferred',st.status);if(!['active','inactive','transferred'].includes(status))return;const {data,error}=await supabase.from('students').update({status}).eq('id',st.id).select('id');if(error||!data?.length)alert(error?.message||'Update denied');else await renderPortal();});
     document.querySelectorAll("[data-edit-student]").forEach(button=>button.addEventListener("click", async()=>{
       const st=students.find(x=>String(x.id)===button.dataset.editStudent); if(!st)return;
       const full_name=prompt("Student full name:",st.full_name); if(full_name===null)return;
@@ -978,7 +1073,7 @@ async function renderPortal() {
   }
 
   const marksForm=document.querySelector("#examMarksForm");
-  const resetMarksForm=()=>{marksForm?.reset();document.querySelector("#markEditId").value="";document.querySelector("#markYear").value="2026-27";document.querySelector("#markMaximum").value="100";document.querySelector("#saveMarksBtn").textContent="Save marks";document.querySelector("#cancelMarksEdit").hidden=true;};
+  const resetMarksForm=()=>{marksForm?.reset();document.querySelector("#markEditId").value="";document.querySelector("#markYear").value=activeAcademicYear;document.querySelector("#markMaximum").value="100";document.querySelector("#saveMarksBtn").textContent="Save marks";document.querySelector("#cancelMarksEdit").hidden=true;};
   marksForm?.addEventListener("submit",async event=>{
     event.preventDefault();
     const btn=document.querySelector("#saveMarksBtn"), errorBox=document.querySelector("#marksError");
@@ -987,6 +1082,7 @@ async function renderPortal() {
     const obtained=Number(document.querySelector("#markObtained").value), maximum=Number(document.querySelector("#markMaximum").value);
     if(!studentId||!students.some(st=>String(st.id)===String(studentId))||!Number.isFinite(obtained)||!Number.isFinite(maximum)||maximum<=0||obtained<0||obtained>maximum){errorBox.textContent="Select a student and enter valid marks (obtained marks cannot exceed maximum marks).";btn.disabled=false;return;}
     const payload={student_id:studentId,academic_year:document.querySelector("#markYear").value.trim(),exam_name:document.querySelector("#markExam").value.trim(),subject:document.querySelector("#markSubject").value.trim(),marks_obtained:obtained,max_marks:maximum,remarks:document.querySelector("#markRemarks").value.trim()||null,created_by:session.user.id};
+    if(/^(AB|ABSENT)$/i.test(payload.remarks||""))payload.marks_obtained=0;
     const editId=document.querySelector("#markEditId").value;
     const result=editId?await supabase.from("exam_marks").update(payload).eq("id",Number(editId)):await supabase.from("exam_marks").upsert(payload,{onConflict:"student_id,academic_year,exam_name,subject"});
     if(result.error){errorBox.textContent=result.error.message;btn.disabled=false;return;}
@@ -1101,6 +1197,11 @@ async function renderPortal() {
     bulkStatus.textContent=`Successfully saved ${saved} subject marks. Refreshing...`;await renderPortal();
   });
   let generatedResultRows = [];
+  const visibleResults = () => {const f=document.querySelector('#advancedResultFilter').value;return f==='ALL'?generatedResultRows:f==='TOP'?generatedResultRows.filter(r=>r.result==='PASS').slice(0,10):generatedResultRows.filter(r=>r.result===f);};
+  const applyResultFilter=()=>{const ids=new Set(visibleResults().map(r=>String(r.student.id)));document.querySelectorAll('#resultReportList [data-result-student]').forEach(el=>{el.hidden=!ids.has(el.dataset.resultStudent)});};
+  document.querySelector('#advancedResultFilter')?.addEventListener('change',applyResultFilter);
+  document.querySelector('#downloadFilteredResults')?.addEventListener('click',()=>csvDownload([['Rank','GR No','Name','Total','Maximum','Percentage','Result'],...visibleResults().map(r=>[r.rank,r.student.admission_no,r.student.full_name,r.obtained,r.maximum,r.percentage.toFixed(2),r.result])],'filtered-results.csv'));
+  const resultPrint=document.createElement('button');resultPrint.type='button';resultPrint.className='portal-primary';resultPrint.textContent='Print filtered result / Save PDF';document.querySelector('#downloadFilteredResults').after(resultPrint);let printedResultMeta='';resultPrint.onclick=()=>{if(!generatedResultRows.length){alert('Generate result first.');return;}printReport(document.querySelector('#advancedResultFilter').selectedOptions[0].textContent+' – Result report',reportTable(['Rank','GR','Name','Total','Maximum','Percentage','Result'],visibleResults().map(r=>[r.rank,r.student.admission_no,r.student.full_name,r.obtained,r.maximum,r.percentage.toFixed(2)+'%',r.result])),{subtitle:printedResultMeta,landscape:true});};
   const csvDownload = (rows, filename) => {
     const csv = rows.map(row => row.map(v => `"${String(v ?? "").replaceAll('"','""')}"`).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }));
@@ -1114,6 +1215,7 @@ async function renderPortal() {
     const message = document.querySelector("#resultReportMessage");
     const list = document.querySelector("#resultReportList");
     generatedResultRows = [];
+    document.querySelector("#advancedResultSummary").innerHTML="";document.querySelector("#downloadFilteredResults").disabled=true;
     document.querySelector("#downloadResultCsv").disabled = true;
     document.querySelector("#downloadTop10Csv").disabled = true;
     if (!standard || !year || !exam || !Number.isFinite(passPercent) || passPercent < 0 || passPercent > 100) {
@@ -1123,28 +1225,36 @@ async function renderPortal() {
     const filtered = examMarks.filter(m => m.academic_year === year && m.exam_name.toLowerCase() === exam.toLowerCase())
       .map(m => ({ mark:m, student:students.find(st => String(st.id) === String(m.student_id)) }))
       .filter(x => x.student && String(x.student.standard) === standard);
-    if (!filtered.length) { message.textContent = "No marks found for this standard, academic year and exam."; list.innerHTML = ""; return; }
+    
     const grouped = new Map();
     filtered.forEach(({mark,student}) => {
-      if (!grouped.has(String(student.id))) grouped.set(String(student.id), {student, subjects:[], obtained:0, maximum:0, passed:true});
+      if (!grouped.has(String(student.id))) grouped.set(String(student.id), {student, subjects:[], obtained:0, maximum:0, passed:true, absent:0});
       const row = grouped.get(String(student.id));
       const obtained = Number(mark.marks_obtained), maximum = Number(mark.max_marks);
       const subjectPercent = maximum > 0 ? obtained / maximum * 100 : 0;
-      row.subjects.push({subject:mark.subject, obtained, maximum, percentage:subjectPercent});
+      const absent=/^(AB|ABSENT)$/i.test(String(mark.remarks||"").trim()); if(absent)row.absent++; row.subjects.push({subject:mark.subject, obtained, maximum, percentage:subjectPercent, absent});
       row.obtained += obtained; row.maximum += maximum;
-      if (subjectPercent < passPercent) row.passed = false;
+      if (absent || subjectPercent < passPercent) row.passed = false;
     });
+    const expected=new Set(filtered.map(x=>x.mark.subject.trim().toLowerCase()));
+    students.filter(st=>String(st.standard)===standard&&st.status==='active').forEach(student=>{if(!grouped.has(String(student.id)))grouped.set(String(student.id),{student,subjects:[],obtained:0,maximum:0,passed:false,absent:0});});
     generatedResultRows = [...grouped.values()].map(row => ({
       student:row.student, subjects:row.subjects, obtained:row.obtained, maximum:row.maximum,
       percentage:row.maximum ? row.obtained / row.maximum * 100 : 0,
-      result:row.passed ? "PASS" : "FAIL"
+      result:!row.subjects.length || new Set(row.subjects.map(m=>m.subject.trim().toLowerCase())).size<expected.size ? "PENDING" : row.absent===row.subjects.length ? "AB" : row.passed ? "PASS" : "FAIL"
     })).sort((a,b) => b.percentage-a.percentage || String(a.student.full_name).localeCompare(String(b.student.full_name)));
-    generatedResultRows.forEach((r,i) => r.rank = i+1);
+    let rank=0,previous=null,position=0;generatedResultRows.forEach(r=>{if(r.result!=='PASS'){r.rank='—';return;}position++;if(previous!==r.percentage)rank=position;r.rank=rank;previous=r.percentage;});
+    printedResultMeta=`Academic year: ${year} · Std ${standard} · ${exam}`;
     const passCount = generatedResultRows.filter(r=>r.result==="PASS").length;
-    message.textContent = `${generatedResultRows.length} students · ${passCount} PASS · ${generatedResultRows.length-passCount} FAIL · Pass mark ${passPercent}%`;
-    list.innerHTML = `<div class="student-result-cards">${generatedResultRows.map(r=>`<article class="student-result-group"><div class="student-result-heading">${studentPhotoUrls[r.student.id]?`<img class="result-card-photo" src="${escapeHtml(studentPhotoUrls[r.student.id])}" alt="Student photo">`:''}<div><b>${escapeHtml(r.student.full_name)}</b><p>GR ${escapeHtml(r.student.admission_no)} · Std ${escapeHtml(r.student.standard)} · ${escapeHtml(exam)} · ${escapeHtml(year)}</p></div><strong class="${r.result==='PASS'?'result-pass':'result-fail'}">${r.result}</strong></div><div class="student-result-stats"><span><small>Total Marks</small><strong>${r.obtained.toFixed(2)} / ${r.maximum.toFixed(2)}</strong></span><span><small>Percentage</small><strong>${r.percentage.toFixed(2)}%</strong></span><span><small>Rank</small><strong>${r.rank}</strong></span></div><div class="student-actions"><button class="portal-primary" type="button" data-view-result="${r.student.id}">View Result</button><button class="portal-secondary" type="button" data-edit-result="${r.student.id}">Edit Marks</button><button class="portal-primary" type="button" data-print-result="${r.student.id}">Print Result</button></div><div class="student-result-detail" data-result-detail="${r.student.id}" hidden><p><b>Roll:</b> ${escapeHtml(String(r.student.roll_no??'—'))} · <b>Division:</b> ${escapeHtml(r.student.division||'A')}</p><div class="result-table-wrap"><table class="result-table"><thead><tr><th>Subject</th><th>Obtained</th><th>Maximum</th><th>Percentage</th></tr></thead><tbody>${r.subjects.map(m=>`<tr><td>${escapeHtml(m.subject)}</td><td>${m.obtained}</td><td>${m.maximum}</td><td>${m.percentage.toFixed(2)}%</td></tr>`).join('')}</tbody></table></div></div></article>`).join('')}</div>`;
+    message.textContent = `Pass mark ${passPercent}% · Expected subjects inferred from recorded marks; verify completeness before issuing results. AB = all subjects explicitly marked absent; no marks is pending.`;
+    const counts=['PASS','FAIL','AB','PENDING'].map(k=>[k,generatedResultRows.filter(r=>r.result===k).length]);
+    const analysis=[...expected].map(subject=>{const ms=generatedResultRows.flatMap(r=>r.subjects).filter(m=>m.subject.trim().toLowerCase()===subject);const present=ms.filter(m=>!m.absent);const passed=present.filter(m=>m.percentage>=passPercent).length;const pct=present.length?100*passed/present.length:null;const detail=`${subject}: Appeared ${present.length}, Pass ${passed}, Fail ${present.length-passed}, AB ${ms.length-present.length}, Pass % ${pct===null?'N/A':pct.toFixed(1)+'%'}`;return `<div class="subject-chart-column"><div class="subject-chart-track"><div class="subject-chart-bar" tabindex="0" aria-label="${escapeHtml(detail)}" style="height:${pct??0}%"><span class="subject-chart-value">${pct===null?'N/A':pct.toFixed(1)+'%'}</span><span class="subject-chart-tooltip">${escapeHtml(detail)}</span></div></div><span class="subject-chart-label">${escapeHtml(subject)}</span></div>`;}).join('');
+    document.querySelector('#advancedResultSummary').innerHTML=`<div class="dashboard-metrics">${[['TOTAL',generatedResultRows.length],...counts].map(([k,n])=>`<article><small>${k}</small><strong>${n}</strong></article>`).join('')}</div><h3>Subject-wise analysis</h3><div class="subject-chart-scroll"><div class="subject-chart" style="--subject-count:${Math.max(expected.size,1)}"><div class="subject-chart-axis">${[100,75,50,25,0].map(n=>`<span>${n}%</span>`).join('')}</div><div class="subject-chart-plot">${analysis||'<p>No subject marks available.</p>'}</div></div></div>`;
+    const chartPrint=document.createElement('button');chartPrint.className='portal-primary';chartPrint.textContent='Print subject analysis / Save PDF';document.querySelector('#advancedResultSummary').append(chartPrint);chartPrint.onclick=()=>printReport('Subject-wise result analysis',reportTable(['Subject','Appeared','Pass','Fail','AB','Pass %'],[...expected].map(subject=>{const ms=generatedResultRows.flatMap(r=>r.subjects).filter(m=>m.subject.trim().toLowerCase()===subject);const present=ms.filter(m=>!m.absent);const passed=present.filter(m=>m.percentage>=passPercent).length;return [subject,present.length,passed,present.length-passed,ms.length-present.length,present.length?(100*passed/present.length).toFixed(1)+'%':'N/A'];})),{subtitle:printedResultMeta,landscape:true});
+    document.querySelector('#downloadFilteredResults').disabled=false;
+    list.innerHTML = `<div class="student-result-cards">${generatedResultRows.map(r=>`<article class="student-result-group" data-result-student="${r.student.id}"><div class="student-result-heading">${studentPhotoUrls[r.student.id]?`<img class="result-card-photo" src="${escapeHtml(studentPhotoUrls[r.student.id])}" alt="Student photo">`:''}<div><b>${escapeHtml(r.student.full_name)}</b><p>GR ${escapeHtml(r.student.admission_no)} · Std ${escapeHtml(r.student.standard)} · ${escapeHtml(exam)} · ${escapeHtml(year)}</p></div><strong class="${r.result==='PASS'?'result-pass':'result-fail'}">${r.result}</strong></div><div class="student-result-stats"><span><small>Total Marks</small><strong>${r.obtained.toFixed(2)} / ${r.maximum.toFixed(2)}</strong></span><span><small>Percentage</small><strong>${r.percentage.toFixed(2)}%</strong></span><span><small>Rank</small><strong>${r.rank}</strong></span></div><div class="student-actions"><button class="portal-primary" type="button" data-view-result="${r.student.id}">View Result</button><button class="portal-secondary" type="button" data-edit-result="${r.student.id}">Edit Marks</button><button class="portal-primary" type="button" data-print-result="${r.student.id}">Print Result</button></div><div class="student-result-detail" data-result-detail="${r.student.id}" hidden><p><b>Roll:</b> ${escapeHtml(String(r.student.roll_no??'—'))} · <b>Division:</b> ${escapeHtml(r.student.division||'A')}</p><div class="result-table-wrap"><table class="result-table"><thead><tr><th>Subject</th><th>Obtained</th><th>Maximum</th><th>Percentage</th></tr></thead><tbody>${r.subjects.map(m=>`<tr><td>${escapeHtml(m.subject)}</td><td>${m.absent?"AB":m.obtained}</td><td>${m.maximum}</td><td>${m.absent?"—":m.percentage.toFixed(2)+"%"}</td></tr>`).join('')}</tbody></table></div></div></article>`).join('')}</div>`;
     document.querySelector("#downloadResultCsv").disabled = false;
-    document.querySelector("#downloadTop10Csv").disabled = false;
+    document.querySelector("#downloadTop10Csv").disabled = false;applyResultFilter();
   };
   // Print-ready individual report card with private student photo and school logo.
   // The browser's Save as PDF preserves embedded photo and styling; CSV cannot embed images.
@@ -1157,6 +1267,7 @@ async function renderPortal() {
     if (!button) return;
     const r = generatedResultRows.find(item => String(item.student.id) === button.dataset.printResult);
     if (!r) return;
+    if(r.result==="PENDING"){alert("Complete marks before printing a marksheet.");return;}
     const w = window.open("", "_blank", "width=900,height=800");
     if (!w) { alert("Please allow pop-ups to print or save the result PDF."); return; }
     const st = r.student;
@@ -1166,7 +1277,7 @@ async function renderPortal() {
     const year = document.querySelector("#resultYear").value;
     const exam = document.querySelector("#resultExam").value;
     const standard = document.querySelector("#resultStandard").value;
-    const subjectRows = r.subjects.map((m, i) => `<tr><td>${i+1}</td><td>${escapeHtml(m.subject)}</td><td>${escapeHtml(String(m.maximum))}</td><td>${escapeHtml(String(m.obtained))}</td><td>${m.percentage.toFixed(2)}%</td></tr>`).join("");
+    const subjectRows = r.subjects.map((m, i) => `<tr><td>${i+1}</td><td>${escapeHtml(m.subject)}</td><td>${escapeHtml(String(m.maximum))}</td><td>${m.absent?"AB":escapeHtml(String(m.obtained))}</td><td>${m.absent?"—":m.percentage.toFixed(2)+"%"}</td></tr>`).join("");
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Result - ${escapeHtml(st.full_name)}</title>
       <style>
       *{box-sizing:border-box}body{margin:0;background:#e8eef8;color:#14223c;font-family:Arial,sans-serif;padding:22px}
@@ -1207,7 +1318,7 @@ async function renderPortal() {
   document.querySelector("#downloadTop10Csv")?.addEventListener("click", () => {
     if (!generatedResultRows.length) return;
     const rows=[["Rank","GR No","Student Name","Standard","Total Obtained","Total Maximum","Percentage","Result"]];
-    generatedResultRows.slice(0,10).forEach(r=>rows.push([r.rank,r.student.admission_no,r.student.full_name,document.querySelector("#resultStandard").value,r.obtained.toFixed(2),r.maximum.toFixed(2),r.percentage.toFixed(2),r.result]));
+    generatedResultRows.filter(r=>r.result==="PASS").slice(0,10).forEach(r=>rows.push([r.rank,r.student.admission_no,r.student.full_name,document.querySelector("#resultStandard").value,r.obtained.toFixed(2),r.maximum.toFixed(2),r.percentage.toFixed(2),r.result]));
     csvDownload(rows,"student-top-10-ranking.csv");
   });
 
@@ -1217,7 +1328,7 @@ async function renderPortal() {
   const scopedStudents = () => students.filter(st=>!att('attendanceStandard').value || String(st.standard)===att('attendanceStandard').value);
   const dateLabel = d => d.split('-').reverse().join('-');
   const attError = msg => {att('attendanceError').textContent=msg;};
-  const attBusy = busy => {busyAttendance=busy; ['attendanceDate','attendanceStandard','attendanceSearch','attendanceAll','attendanceSave','attendanceCsv','attendancePrint','attendanceMonthly','attendanceMonth'].forEach(id=>att(id).disabled=busy); att('attendanceList').querySelectorAll('select').forEach(el=>el.disabled=busy);};
+  const attBusy = busy => {busyAttendance=busy; ['attendanceDate','attendanceStandard','attendanceSearch','attendanceAll','attendanceSave','attendanceCsv','attendancePrint','attendanceMonthly','attendanceMonthlyPrint','attendanceMonth'].forEach(id=>att(id).disabled=busy); att('attendanceList').querySelectorAll('select').forEach(el=>el.disabled=busy);};
   const fetchAttendance = async (start,end) => {
     const rows=[];
     for(let offset=0;;offset+=500){
@@ -1227,6 +1338,11 @@ async function renderPortal() {
       if(data.length<500) return rows;
     }
   };
+  const updateDashboardAttendance = async () => {
+    const count=overview.querySelector('#dashboardAttendanceCount'), detail=overview.querySelector('#dashboardAttendanceBreakdown');
+    try {const rows=await fetchAttendance(today,today);count.textContent=String(rows.length);detail.textContent=['present','absent','late','leave'].map(v=>v[0].toUpperCase()+v.slice(1)+': '+rows.filter(r=>r.status===v).length).join(' · ');}catch{count.textContent='Unavailable';detail.textContent='Attendance could not be loaded.';}
+  };
+  void updateDashboardAttendance();
   const reportRows = rows => {const byId=new Map(scopedStudents().map(st=>[String(st.id),st])); return rows.filter(r=>byId.has(String(r.student_id))).map(r=>{const st=byId.get(String(r.student_id));return [dateLabel(r.attendance_date),st.admission_no,st.full_name,st.standard,st.division||'A',r.status];});};
   const headings=['Date','GR No','Student Name','Standard','Division','Status'];
   const renderAttendance = () => {
@@ -1243,7 +1359,7 @@ async function renderPortal() {
     if(!date||date>today){attError('Select a valid date, not in the future.');return;}
     if(attendanceDirty&&!confirm('Discard unsaved attendance changes?'))return;
     attBusy(true);attError('');loadedDate='';att('attendanceList').innerHTML='';att('attendanceSummary').textContent='';att('attendanceSuccess').textContent='Loading…';
-    try{savedAttendance=await fetchAttendance(date,date);loadedDate=date;renderAttendance();}catch(e){attError(e.message);att('attendanceSuccess').textContent='';}finally{attBusy(false);}
+    try{const holiday=holidayName(date,await fetchHolidays(supabase));if(holiday){att('attendanceSuccess').textContent='School holiday: '+holiday+' — no attendance required. Existing records preserved.';return;}savedAttendance=await fetchAttendance(date,date);loadedDate=date;renderAttendance();if(date===today)void updateDashboardAttendance();}catch(e){attError(e.message);att('attendanceSuccess').textContent='';}finally{attBusy(false);}
   };
   att('attendanceSearch').onclick=loadAttendance;
   att('attendanceList').onchange=()=>{attendanceDirty=true;};
@@ -1255,16 +1371,40 @@ async function renderPortal() {
     if(!loadedDate||loadedDate!==att('attendanceDate').value){attError('Search the selected date first.');return;}
     const records=[...att('attendanceList').querySelectorAll('select')].filter(el=>statuses.includes(el.value)).map(el=>({student_id:el.dataset.attStudent,attendance_date:loadedDate,status:el.value,marked_by:session.user.id}));
     if(!records.length){attError('Mark at least one student.');return;}
-    attBusy(true);attError('');try{const {error}=await supabase.from('attendance').upsert(records,{onConflict:'student_id,attendance_date'});if(error)throw error;attendanceDirty=false;savedAttendance=await fetchAttendance(loadedDate,loadedDate);renderAttendance();att('attendanceSuccess').textContent='Attendance saved successfully.';}catch(e){attError(e.message);}finally{attBusy(false);}
+    attBusy(true);attError('');try{if(holidayName(loadedDate,await fetchHolidays(supabase)))throw Error('School holiday — attendance not required');const {error}=await supabase.from('attendance').upsert(records,{onConflict:'student_id,attendance_date'});if(error)throw error;attendanceDirty=false;savedAttendance=await fetchAttendance(loadedDate,loadedDate);renderAttendance();if(loadedDate===today)void updateDashboardAttendance();att('attendanceSuccess').textContent='Attendance saved successfully.';}catch(e){attError(e.message);}finally{attBusy(false);}
   };
   const dailyReport=()=>{if(!loadedDate||loadedDate!==att('attendanceDate').value){attError('Search the selected date first.');return null;}const rows=reportRows(savedAttendance);if(!rows.length){attError('No saved attendance to download.');return null;}return rows;};
   const safeCsv = rows => rows.map(r=>r.map(v=>/^[=+@-]/.test(String(v??''))?"'"+v:v));
   att('attendanceCsv').onclick=()=>{const rows=dailyReport();if(rows)csvDownload(safeCsv([headings,...rows]),`attendance-${loadedDate}.csv`);};
-  att('attendancePrint').onclick=()=>{const rows=dailyReport();if(!rows)return;const w=window.open('','_blank');if(!w){attError('Allow pop-ups to print.');return;}w.document.write(`<html><head><meta charset="utf-8"><title>Attendance ${loadedDate}</title><style>body{font:14px Arial,sans-serif}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:8px}thead{display:table-header-group}</style></head><body><h2>Government Secondary School · Bildi</h2><h3>Attendance report · ${dateLabel(loadedDate)}</h3><p>${escapeHtml(att('attendanceSummary').textContent)}</p><table><thead><tr>${headings.map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${escapeHtml(v??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`);w.document.close();w.focus();w.print();};
+  att('attendancePrint').onclick=()=>{const rows=dailyReport();if(rows)printReport('Daily attendance report',reportTable(headings,rows,{attendanceColors:true}),{subtitle:dateLabel(loadedDate)+' · '+att('attendanceSummary').textContent,landscape:true});};
   att('attendanceMonthly').onclick=async()=>{const month=att('attendanceMonth').value;if(!/^\d{4}-\d{2}$/.test(month)||month>today.slice(0,7)){attError('Select a valid month.');return;}attBusy(true);attError('');try{const [y,m]=month.split('-').map(Number);const end=month+'-'+new Date(y,m,0).getDate();const rows=reportRows(await fetchAttendance(month+'-01',end));if(!rows.length){attError('No saved attendance for this month.');return;}csvDownload(safeCsv([headings,...rows]),`attendance-${month}.csv`);}catch(e){attError(e.message);}finally{attBusy(false);}};
+  att('attendanceMonthlyPrint').onclick=async()=>{const month=att('attendanceMonth').value;if(!/^\d{4}-\d{2}$/.test(month)||month>today.slice(0,7)){attError('Select a valid month.');return;}const popup=window.open('','_blank');if(!popup){attError('Allow pop-ups to print.');return;}attBusy(true);try{const [y,m]=month.split('-').map(Number);const rows=reportRows(await fetchAttendance(month+'-01',month+'-'+new Date(y,m,0).getDate()));if(!rows.length){popup.close();attError('No saved attendance for this month.');return;}printReport('Monthly attendance report',reportTable(headings,rows,{attendanceColors:true}),{subtitle:month,landscape:true,window:popup});}catch(e){popup.close();attError(e.message);}finally{attBusy(false);}};
+  let individualBody='', individualSubtitle='';
+  const clearIndividual=()=>{individualBody='';att('individualReport').innerHTML='';att('individualPrint').disabled=true;att('individualMessage').textContent='';};
+  const filterIndividual=()=>{clearIndividual();const q=att('individualSearch').value.trim().toLowerCase();att('individualStudent').innerHTML='<option value="">Select student</option>'+scopedStudents().filter(st=>[st.full_name,st.admission_no].join(' ').toLowerCase().includes(q)).map(st=>`<option value="${escapeHtml(st.id)}">${escapeHtml(st.full_name)} · GR ${escapeHtml(st.admission_no)} · Std ${escapeHtml(st.standard)}</option>`).join('');};
+  att('individualSearch').oninput=filterIndividual;
+  att('attendanceStandard').addEventListener('change',filterIndividual);
+  ['individualStudent','individualFrom','individualTo'].forEach(id=>att(id).onchange=clearIndividual);
+  filterIndividual();
+  att('individualGenerate').onclick=async()=>{
+    clearIndividual();const st=scopedStudents().find(x=>String(x.id)===att('individualStudent').value),from=att('individualFrom').value,to=att('individualTo').value;
+    if(!st||!from||!to||from>to||to>today){att('individualMessage').textContent='Select a student and valid date range.';return;}
+    const controls=['individualSearch','individualStudent','individualFrom','individualTo','individualGenerate','attendanceStandard'];controls.forEach(id=>att(id).disabled=true);
+    try{
+      const records=(await fetchAttendance(from,to)).filter(r=>String(r.student_id)===String(st.id)&&statuses.includes(r.status));
+      const rows=[...new Map(records.map(r=>[r.attendance_date,r])).values()].sort((a,b)=>a.attendance_date.localeCompare(b.attendance_date));
+      const counts=Object.fromEntries(statuses.map(v=>[v,rows.filter(r=>r.status===v).length]));const attended=counts.present+counts.late;
+      const photo=studentPhotoUrls[st.id];
+      individualSubtitle=dateLabel(from)+' to '+dateLabel(to);
+      individualBody=(photo?`<div style="text-align:right"><img src="${escapeHtml(photo)}" alt="Student photo" style="width:90px;height:115px;object-fit:cover"></div>`:'')+reportTable(['Student','GR No','Current standard'],[[st.full_name,st.admission_no,st.standard]])+reportTable(['Recorded days','Present','Absent','Late','Leave','Days attended (Present + Late)','Attendance %'],[[rows.length,counts.present,counts.absent,counts.late,counts.leave,attended,rows.length?(100*attended/rows.length).toFixed(2)+'%':'N/A']])+ '<p>Percentage = (Present + Late) / recorded days. Unmarked days are not counted. Standard shown is current.</p>'+reportTable(['Sr No','Date','Status'],rows.map((r,i)=>[i+1,dateLabel(r.attendance_date),r.status[0].toUpperCase()+r.status.slice(1)]),{attendanceColors:true});
+      att('individualReport').innerHTML=individualBody;att('individualPrint').disabled=false;att('individualMessage').textContent=rows.length?'Saved attendance loaded.':'No saved attendance in this date range.';
+    }catch(e){att('individualMessage').textContent=e.message;}finally{controls.forEach(id=>att(id).disabled=false);}
+  };
+  att('individualPrint').onclick=()=>{if(individualBody)printReport('Individual student attendance report',individualBody,{subtitle:individualSubtitle});};
   void loadAttendance();
 
   document.querySelector("#logoutBtn").addEventListener("click", async () => {
+    await recordPortalEvent(supabase,'Portal logout');
     await supabase.auth.signOut();
     await renderPortal();
   });
