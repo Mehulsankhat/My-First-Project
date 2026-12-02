@@ -1,0 +1,5 @@
+Updated files: src/main.js and src/style.css.
+Existing SQL and database schema are unchanged. No new SQL required for this UI upgrade.
+Run npm install and npm run dev from the folder containing package.json.
+The local .env is retained for local testing only. Never upload .env to GitHub.
+Upload the two updated source files to the existing GitHub src folder and deploy.
