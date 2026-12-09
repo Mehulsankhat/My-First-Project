@@ -21,7 +21,6 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.my_staff_approval_status() FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.my_staff_approval_status() TO authenticated;
-
 CREATE OR REPLACE FUNCTION public.remove_teacher_account_access(target_teacher_id uuid DEFAULT NULL,target_request_id uuid DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 DECLARE teacher_id uuid; actor_role text;
