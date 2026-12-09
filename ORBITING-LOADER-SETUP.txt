@@ -1,0 +1,1 @@
+Copy your existing .env into this project. Run npm install and npm run dev. No SQL changes. Loader covers startup, portal rendering, sign-in and sign-out; individual background requests are not intercepted. A timeout prevents a permanently blocked interface.
