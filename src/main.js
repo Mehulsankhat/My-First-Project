@@ -1,3 +1,5 @@
+import {openRecovery,resetPage,mountPhoneEnrollment} from './password-recovery.js';
+import {withSchoolLoader} from './school-loader.js';
 import {mountNotifications} from './notifications.js';
 import {mountActivityLogs,recordPortalEvent} from './activity-logs.js';
 import {mountHolidays,fetchHolidays,holidayName} from './holidays.js';
@@ -101,9 +103,9 @@ function t(key) {
 }
 
 function render() {
+  if (supabaseConfigured && new URLSearchParams(location.search).has("password-recovery")) return resetPage();
   if (location.hash === "#admin" || location.hash === "#dashboard") {
-    renderPortal();
-    return;
+    return renderPortal();
   }
   document.documentElement.lang = currentLanguage === "gu" ? "gu" : "en";
   document.title = `${school.name}, ${school.place}`;
@@ -431,6 +433,8 @@ setupPublicResultSearch();
 
 
 async function getStaffProfile(userId) {
+  const {data: removed,error: removalError}=await supabase.rpc("is_current_staff_removed");
+  if(removalError || removed) throw Error("Staff access unavailable");
   const { data, error } = await supabase
     .from("profiles")
     .select("id, full_name, role, assigned_standard")
@@ -445,11 +449,12 @@ async function staffLoginMessage() {
   if(error) return 'Account is not approved. Please contact Admin / Principal.';
   if(data==='pending') return 'Approval Pending: Admin અથવા Principal ની મંજૂરી બાકી છે. મંજૂરી પછી જ Login કરી શકશો.';
   if(data==='rejected') return 'Registration rejected. Please contact Admin / Principal.';
-  if(data==='removed') return 'Account deleted / access removed by Admin or Principal.';
+  if(data==='removed') return 'Account access removed. Use Create teacher account with your existing email and password to request fresh approval.';
   return 'Staff account not approved. Contact Admin / Principal.';
 }
 
-async function renderPortal() {
+function renderPortal() { return withSchoolLoader("Loading staff portal…", renderPortalContent); }
+async function renderPortalContent() {
   const app = document.querySelector("#app");
   document.documentElement.lang = currentLanguage === "gu" ? "gu" : "en";
   document.title = "Staff Portal | Government Secondary School, Bildi";
@@ -531,12 +536,7 @@ async function renderPortal() {
       document.querySelector('#toggleLoginPassword').textContent=showing?'Hide':'Show';
       document.querySelector('#toggleLoginPassword').setAttribute('aria-label',showing?'Hide password':'Show password');
     };
-    document.querySelector('#forgotStaffPassword').onclick=async()=>{
-      const email=document.querySelector('#loginEmail').value.trim(),box=document.querySelector('#loginError');
-      if(!email){box.textContent='Enter your email address first.';return;}
-      const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo:window.location.origin+window.location.pathname+'#admin'});
-      box.textContent=error?error.message:'If this email has an account, password reset instructions will be sent.';
-    };
+    document.querySelector('#forgotStaffPassword').onclick=openRecovery;
     document.querySelector('#resendStaffApproval').onclick=async()=>{
       const box=document.querySelector('#resendApprovalMessage'),email=document.querySelector('#loginEmail').value.trim(),password=document.querySelector('#loginPassword').value;
       if(!email||!password){box.textContent='Enter your registered email and password first.';return;}
@@ -554,12 +554,23 @@ async function renderPortal() {
       e.preventDefault(); const msg=document.querySelector('#registerMessage'); msg.textContent='Submitting…';
       const password=document.querySelector('#regPassword').value;
       if(password!==document.querySelector('#regConfirm').value){msg.textContent='Passwords do not match.';return;}
-      const {error}=await supabase.auth.signUp({email:document.querySelector('#regEmail').value.trim(),password,options:{data:{full_name:document.querySelector('#regName').value.trim(),phone:document.querySelector('#regPhone').value.trim(),requested_role:document.querySelector('#regRole').value}}});
-      msg.textContent=error?error.message:'Teacher registration submitted. Your account remains PENDING until an Admin or Principal approves it here. Check your email if verification is enabled.';
-      if(!error){e.currentTarget.reset();await supabase.auth.signOut();}
+      const email=document.querySelector('#regEmail').value.trim(), full_name=document.querySelector('#regName').value.trim(), phone=document.querySelector('#regPhone').value.trim();
+      const form=e.currentTarget, button=form.querySelector('button[type=submit]');button.disabled=true;
+      try {
+        const existing=await supabase.auth.signInWithPassword({email,password});
+        if(!existing.error){
+          try {const {error}=await supabase.rpc('request_teacher_reregistration',{p_name:full_name,p_phone:phone});if(error)throw error;msg.textContent='Re-registration submitted. Wait for Admin or Principal approval.';form.reset();}
+          finally {await supabase.auth.signOut({scope:'local'});}
+        } else {
+          const {error}=await supabase.auth.signUp({email,password,options:{data:{full_name,phone,requested_role:'teacher'}}});
+          if(error){if(error.code==='user_already_exists'||/already registered/i.test(error.message))throw Error('Existing account: use your current password or Forgot Password, then submit registration again.');throw error;}
+          msg.textContent='Check your email for verification. If this email already has an account, use its current password or Forgot Password, then submit registration again.';
+          await supabase.auth.signOut({scope:'local'});
+        }
+      } catch(err){msg.textContent=err.message||'Registration failed.';} finally {button.disabled=false;}
     });
-    document.querySelector('#staffLoginForm').addEventListener('submit',async e=>{
-      e.preventDefault();const button=e.currentTarget.querySelector('button[type=submit]'),errorBox=document.querySelector('#loginError');button.disabled=true;errorBox.textContent='';
+    document.querySelector('#staffLoginForm').addEventListener('submit',e=>{ e.preventDefault(); const form=e.currentTarget; return withSchoolLoader('Signing in…', async()=>{
+      const button=form.querySelector('button[type=submit]'),errorBox=document.querySelector('#loginError');button.disabled=true;errorBox.textContent='';
       const {data,error}=await supabase.auth.signInWithPassword({email:document.querySelector('#loginEmail').value.trim(),password:document.querySelector('#loginPassword').value});
       if(error){errorBox.textContent=error.message;button.disabled=false;return;}
       try{
@@ -569,7 +580,7 @@ async function renderPortal() {
         await recordPortalEvent(supabase,'Portal login');
         await renderPortal();
       }catch{const message=await staffLoginMessage();await supabase.auth.signOut();errorBox.textContent=message;button.disabled=false;}
-    });
+    }); });
     return;
   }
 
@@ -637,7 +648,7 @@ async function renderPortal() {
   // are returned by a role-checked SECURITY DEFINER function.
   app.innerHTML = `
     <main class="portal-page portal-dashboard">
-      <header class="portal-topbar"><a class="portal-brand" href="#home"><img src="/school-logo.jpeg" alt="School logo"/><span>GSS Bildi<br><small>Staff Portal</small></span></a><div class="portal-user"><span>${escapeHtml(profile.full_name)}</span><button id="logoutBtn" class="portal-logout">Log out</button></div></header>
+      <header class="portal-topbar"><a class="portal-brand" href="#home"><img src="/school-logo.jpeg" alt="School logo"/><span>GSS Bildi<br><small>Staff Portal</small></span></a><div class="portal-user"><span>${escapeHtml(profile.full_name)}</span><button id="verifyRecoveryMobile" class="portal-secondary" type="button">Verify recovery mobile</button><button id="logoutBtn" class="portal-logout">Log out</button></div></header>
       <div class="portal-content"><a class="portal-back" href="#home">← Public website</a>
         <div class="portal-welcome"><div><p class="portal-kicker">STAFF DASHBOARD</p><h1>${profile.role === "principal" ? "Principal Dashboard" : isAdmin ? "Admin Dashboard" : "Teacher Dashboard"}</h1><p class="portal-muted">${isAdmin ? "Manage school announcements and review homework." : "Share homework and class learning updates."}</p></div><span class="role-chip">${profile.role.toUpperCase()}</span></div>
         <div class="portal-stats"><article><span>📢</span><b>${notices.length}</b><small>Notices</small></article><article><span>📘</span><b>${homework.length}</b><small>Homework posts</small></article><article><span>🎓</span><b>${students.length}</b><small>Students</small></article><article><span>🔐</span><b>${isAdmin ? "Full" : `Std ${assignedStandard || "Not assigned"}`}</b><small>Access level</small></article></div>
@@ -1403,11 +1414,12 @@ async function renderPortal() {
   att('individualPrint').onclick=()=>{if(individualBody)printReport('Individual student attendance report',individualBody,{subtitle:individualSubtitle});};
   void loadAttendance();
 
-  document.querySelector("#logoutBtn").addEventListener("click", async () => {
+  mountPhoneEnrollment(document.querySelector("#verifyRecoveryMobile"));
+  document.querySelector("#logoutBtn").addEventListener("click", () => withSchoolLoader("Signing out…", async () => {
     await recordPortalEvent(supabase,'Portal logout');
     await supabase.auth.signOut();
     await renderPortal();
-  });
+  }));
 
   document.querySelector("#galleryUploadForm")?.addEventListener("submit", async (event) => {
     event.preventDefault(); const form=event.currentTarget; const button=form.querySelector("button[type=submit]"); const errorBox=document.querySelector("#galleryUploadError");
@@ -1549,4 +1561,4 @@ window.addEventListener("hashchange", render);
 // Authentication changes are handled by the login/logout handlers above.
 // Rendering from onAuthStateChange causes overlapping portal renders during
 // sign-in, token refresh and sign-out (and can race privileged requests).
-render();
+withSchoolLoader("Loading school website…", async () => { await render(); });
